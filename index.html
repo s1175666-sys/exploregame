@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>动手分一分：用图形创造分数</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 50%, #fefce8 100%);
+      min-height: 100vh;
+      user-select: none;
+    }
+
+    .interactive-piece {
+      cursor: pointer;
+      transition: opacity 0.15s ease, filter 0.15s ease;
+    }
+
+    .interactive-piece:hover {
+      opacity: 0.86;
+      filter: brightness(0.97);
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-7px); }
+      40%, 80% { transform: translateX(7px); }
+    }
+    .animate-shake {
+      animation: shake 0.4s cubic-bezier(.36,.07,.19,.97) both;
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.92); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .animate-pop {
+      animation: popIn 0.25s ease-out forwards;
+    }
+
+    @keyframes confettiFall {
+      0% { transform: translateY(-10px) rotate(0deg); opacity: 1; }
+      100% { transform: translateY(320px) rotate(720deg); opacity: 0; }
+    }
+    .confetti-piece {
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      animation: confettiFall 1.6s ease-out forwards;
+      pointer-events: none;
+    }
+
+    /* 移除数字输入框默认上下步进箭头，防止微调干扰 */
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type=number] {
+      -moz-appearance: textfield;
+    }
+  </style>
+</head>
+<body class="flex flex-col items-center justify-center p-3 sm:p-6 text-slate-800">
+
+  <!-- 主应用容器 -->
+  <div class="w-full max-w-4xl bg-white rounded-3xl shadow-xl border border-slate-200/80 p-5 sm:p-8 relative overflow-hidden">
+    <!-- 庆祝彩带层 -->
+    <div id="confetti-layer" class="inset-0 absolute pointer-events-none overflow-hidden z-20"></div>
+
+    <!-- 顶部栏 -->
+    <header class="flex flex-col sm:flex-row items-center justify-between gap-3 pb-4 mb-5 border-b-2 border-slate-100">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-xl shadow-sm">
+          ✂️
+        </div>
+        <div>
+          <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">动手分一分：用图形创造分数</h1>
+          <p class="text-xs sm:text-sm text-slate-500 font-medium">先填写要平均分成的份数并切分，再点击对应部分涂上颜色</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 bg-blue-50 border border-blue-200 px-4 py-1.5 rounded-full">
+        <span class="text-base">🏅</span>
+        <span class="text-sm font-bold text-blue-800">已成功挑战：<span id="solvedCount" class="text-lg font-black text-blue-600">0</span> 题</span>
+      </div>
+    </header>
+
+    <!-- 随机任务卡片 -->
+    <section class="bg-gradient-to-r from-blue-50/90 via-indigo-50/60 to-slate-50 border-2 border-blue-200 rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div class="flex flex-col items-center sm:items-start gap-2 text-center sm:text-left">
+        <span id="categoryTag" class="inline-block px-3 py-0.5 rounded-full text-xs font-bold bg-blue-600 text-white shadow-xs">
+          生活中的物体
+        </span>
+        <div id="taskText" class="text-lg sm:text-xl font-bold text-slate-800 flex items-center justify-center sm:justify-start flex-wrap gap-2">
+          <!-- 动态题目描述与竖式分数 -->
+        </div>
+      </div>
+
+      <button onclick="generateNewQuestion()" 
+        class="flex-shrink-0 py-2.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-sm sm:text-base shadow-md shadow-emerald-200/80 transition-all cursor-pointer flex items-center gap-1.5">
+        <span>🔄</span> 换一道随机题
+      </button>
+    </section>
+
+    <!-- 互动操作舞台 -->
+    <section id="workspace" class="bg-slate-50/90 border-2 border-slate-200 rounded-2xl p-4 sm:p-6 mb-5 flex flex-col items-center justify-center relative">
+      <div id="canvasWrapper" class="w-full min-h-[260px] sm:min-h-[285px] flex flex-col items-center justify-center">
+        <!-- SVG 图形注入区 -->
+      </div>
+      <div id="statusBadge" class="mt-3 px-4 py-1.5 rounded-full bg-white border border-slate-200 text-xs sm:text-sm text-slate-600 font-medium text-center">
+        当前状态：未切分（请在下方输入平均分份数并点击“确认切分”）
+      </div>
+    </section>
+
+    <!-- 底部控制面板 -->
+    <section class="bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <!-- 自主填写平均分份数输入区 -->
+      <div class="flex items-center justify-between sm:justify-start w-full sm:w-auto gap-2.5 flex-wrap">
+        <label for="partsInput" class="text-base font-bold text-slate-700">平均分成：</label>
+        <div class="flex items-center gap-2">
+          <input id="partsInput" type="number" min="1" step="1" placeholder="?" 
+            aria-label="平均分份数"
+            class="w-24 h-11 text-center text-xl font-black text-blue-700 bg-white border-2 border-slate-300 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-100 focus:outline-none transition-all" />
+          <span class="text-base font-bold text-slate-700">份</span>
+          <button id="applyPartsBtn" onclick="applyCustomParts()" 
+            class="ml-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-sm sm:text-base shadow-sm transition-all cursor-pointer">
+            确认切分
+          </button>
+        </div>
+      </div>
+
+      <!-- 清除与提交按钮 -->
+      <div class="flex items-center gap-3 w-full sm:w-auto">
+        <button onclick="clearColors()" 
+          class="flex-1 sm:flex-initial py-3 px-5 rounded-xl bg-slate-200 hover:bg-slate-300 active:scale-95 text-slate-700 font-bold text-base transition-all cursor-pointer">
+          清除涂色
+        </button>
+        <button onclick="verifyAnswer()" 
+          class="flex-1 sm:flex-initial py-3 px-7 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-base shadow-md shadow-blue-200 transition-all cursor-pointer">
+          提交检查
+        </button>
+      </div>
+    </section>
+
+    <!-- 启发式反馈展示区 -->
+    <div id="feedbackBox" class="hidden mt-5 rounded-2xl p-4 sm:p-5 border-2 text-base leading-relaxed animate-pop">
+      <!-- 动态反馈内容 -->
+    </div>
+  </div>
+
+  <script>
+    // 三大类素材库配置
+    const questionTemplates = [
+      // 1. 生活中的物体
+      {
+        category: "生活中的物体",
+        name: "一张圆形披萨",
+        type: "circle",
+        baseColor: "#fef3c7",
+        strokeColor: "#d97706",
+        fillColor: "#f97316",
+        fractions: [[1,2], [1,3], [2,3], [1,4], [3,4], [2,5], [3,5], [5,6], [3,8], [5,8]]
+      },
+      {
+        category: "生活中的物体",
+        name: "一块长方形巧克力",
+        type: "rect",
+        baseColor: "#f5ebe0",
+        strokeColor: "#78350f",
+        fillColor: "#92400e",
+        fractions: [[1,2], [1,3], [2,3], [1,4], [3,4], [1,5], [4,5], [5,6], [3,7], [5,8]]
+      },
+      {
+        category: "生活中的物体",
+        name: "一块正方形蛋糕",
+        type: "square",
+        baseColor: "#fce7f3",
+        strokeColor: "#be185d",
+        fillColor: "#ec4899",
+        fractions: [[1,2], [1,3], [2,3], [1,4], [3,4], [2,5], [3,5], [1,6], [5,6]]
+      },
+      // 2. 一个计量单位
+      {
+        category: "一个计量单位",
+        name: "1 米长的彩带",
+        unitLabel: "1 米",
+        type: "ribbon",
+        baseColor: "#ffffff",
+        strokeColor: "#0f766e",
+        fillColor: "#14b8a6",
+        fractions: [[1,2], [1,3], [2,3], [1,4], [3,4], [2,5], [3,5], [4,5], [5,6], [7,10]]
+      },
+      {
+        category: "一个计量单位",
+        name: "1 升的量杯",
+        unitLabel: "1 升",
+        type: "beaker",
+        baseColor: "#f8fafc",
+        strokeColor: "#1d4ed8",
+        fillColor: "#3b82f6",
+        fractions: [[1,2], [1,3], [2,3], [1,4], [3,4], [2,5], [3,5], [4,5], [5,6]]
+      },
+      {
+        category: "一个计量单位",
+        name: "1 小时的钟面时间",
+        unitLabel: "1 小时",
+        type: "clock",
+        baseColor: "#ffffff",
+        strokeColor: "#4338ca",
+        fillColor: "#6366f1",
+        fractions: [[1,2], [1,3], [2,3], [1,4], [3,4], [1,6], [5,6], [5,12], [7,12]]
+      },
+      // 3. 许多物体组成的一个整体
+      {
+        category: "许多物体组成的一个整体",
+        name: "6 颗草莓组成的整体",
+        itemEmoji: "🍓",
+        totalItems: 6,
+        fixedCols: 3,
+        fixedRows: 2,
+        type: "group",
+        fillColor: "#fda4af",
+        fractions: [[1,2], [1,3], [2,3], [1,6], [5,6]]
+      },
+      {
+        category: "许多物体组成的一个整体",
+        name: "8 个苹果组成的整体",
+        itemEmoji: "🍎",
+        totalItems: 8,
+        fixedCols: 4,
+        fixedRows: 2,
+        type: "group",
+        fillColor: "#fca5a5",
+        fractions: [[1,2], [1,4], [3,4], [3,8], [5,8]]
+      },
+      {
+        category: "许多物体组成的一个整体",
+        name: "9 朵小花组成的整体",
+        itemEmoji: "🌼",
+        totalItems: 9,
+        fixedCols: 3,
+        fixedRows: 3,
+        type: "group",
+        fillColor: "#fde047",
+        fractions: [[1,3], [2,3], [2,9], [4,9], [5,9]]
+      },
+      {
+        category: "许多物体组成的一个整体",
+        name: "12 颗星星组成的整体",
+        itemEmoji: "⭐",
+        totalItems: 12,
+        fixedCols: 4,
+        fixedRows: 3,
+        type: "group",
+        fillColor: "#93c5fd",
+        fractions: [[1,2], [1,3], [2,3], [1,4], [3,4], [1,6], [5,6]]
+      }
+    ];
+
+    let currentQ = null;
+    let currentParts = 1;
+    let hasSplitApplied = false;
+    let selectedPieces = new Set();
+    let solvedCount = 0;
+    let lastTemplateIndex = -1;
+    let alreadySolvedCurrent = false;
+
+    // 格式化竖式分数 HTML
+    function formatFractionHTML(num, den) {
+      return `
+        <span class="inline-flex flex-col items-center justify-center bg-white border-2 border-blue-500 rounded-xl px-3.5 py-1 font-black text-xl sm:text-2xl text-blue-700 leading-none shadow-xs">
+          <span>${num}</span>
+          <span class="w-full min-w-[22px] h-[3px] bg-blue-700 my-1 rounded-full"></span>
+          <span>${den}</span>
+        </span>
+      `;
+    }
+
+    // 生成随机新题
+    function generateNewQuestion() {
+      let idx;
+      do {
+        idx = Math.floor(Math.random() * questionTemplates.length);
+      } while (idx === lastTemplateIndex && questionTemplates.length > 1);
+      lastTemplateIndex = idx;
+
+      const tpl = questionTemplates[idx];
+      const frac = tpl.fractions[Math.floor(Math.random() * tpl.fractions.length)];
+
+      currentQ = {
+        ...tpl,
+        targetNum: frac[0],
+        targetDen: frac[1]
+      };
+
+      currentParts = 1;
+      hasSplitApplied = false;
+      selectedPieces.clear();
+      alreadySolvedCurrent = false;
+
+      const partsInput = document.getElementById("partsInput");
+      if (partsInput) {
+        partsInput.value = "";
+      }
+
+      document.getElementById("categoryTag").textContent = currentQ.category;
+      document.getElementById("taskText").innerHTML =
+        `请将 <strong class="text-slate-900 underline decoration-blue-300 decoration-2 underline-offset-4">${currentQ.name}</strong> 平均分并涂色，表示出分数 ${formatFractionHTML(currentQ.targetNum, currentQ.targetDen)}`;
+
+      hideFeedback();
+      document.getElementById("confetti-layer").innerHTML = "";
+      updateStatusBadge();
+      renderCanvas();
+
+      if (partsInput) {
+        setTimeout(() => partsInput.focus(), 60);
+      }
+    }
+
+    // 学生自主填写平均分份数并确认切分
+    function applyCustomParts() {
+      if (!currentQ) return;
+      const partsInput = document.getElementById("partsInput");
+      const rawVal = partsInput.value.trim();
+      const val = Number(rawVal);
+
+      if (!rawVal || !Number.isInteger(val) || val < 1) {
+        triggerWorkspaceShake();
+        showFeedback(
+          "warn",
+          "⚠️ 请输入正整数",
+          "平均分成的份数应该是一个<strong>正整数</strong>（如 2、3、4……），请重新填写后再点击“确认切分”。"
+        );
+        partsInput.focus();
+        return;
+      }
+
+      if (val > 36) {
+        triggerWorkspaceShake();
+        showFeedback(
+          "warn",
+          "🔍 份数太密啦，不方便点击涂色",
+          "把图形分成超过 36 份会非常细密，很难看清和点击涂色哦！试着结合目标分数，填一个更合适的正整数吧。"
+        );
+        partsInput.focus();
+        return;
+      }
+
+      currentParts = val;
+      hasSplitApplied = true;
+      selectedPieces.clear();
+      updateStatusBadge();
+      renderCanvas();
+
+      // 当所填平均分份数不对时，在切分阶段立即给出启发式提醒（不直接透露具体操作数字）
+      if (currentQ.type === "group" && currentQ.totalItems % val !== 0) {
+        triggerWorkspaceShake();
+        showFeedback(
+          "warn",
+          "⚠️ 这样分好像不太公平哦",
+          `看一看图中的 <strong>${currentQ.totalItems}</strong> 个物体，分成 <strong>${val}</strong> 份能让每一份的数量都一样多吗？分数必须建立在<strong>“平均分”</strong>的基础上，试着重新思考一下吧！`
+        );
+      } else if (val !== currentQ.targetDen && val % currentQ.targetDen !== 0) {
+        triggerWorkspaceShake();
+        showFeedback(
+          "warn",
+          "💡 再想一想平均分成的份数",
+          `图形已经按你的想法切分好啦！不过在开始涂色前，建议先看一看目标分数的<strong>分母</strong>，想一想它表示要将整个对象<strong>平均分成几份</strong>，目前的份数好像不太合适哦。`
+        );
+      } else {
+        hideFeedback();
+      }
+    }
+
+    // 更新舞台下方当前切分状态提示
+    function updateStatusBadge() {
+      const badge = document.getElementById("statusBadge");
+      if (!badge) return;
+      if (!hasSplitApplied) {
+        badge.innerHTML = `当前状态：<span class="text-slate-800 font-bold">未切分</span>（请在下方输入平均分份数并点击“确认切分”，再点击图形涂色）`;
+      } else {
+        badge.innerHTML = `当前已切分为 <span class="text-blue-700 font-black">${currentParts}</span> 份 — 请直接点击图形中的部分涂色或取消涂色`;
+      }
+    }
+
+    // 点击切分区域涂色或取消涂色
+    function togglePiece(index) {
+      if (selectedPieces.has(index)) {
+        selectedPieces.delete(index);
+      } else {
+        selectedPieces.add(index);
+      }
+      hideFeedback();
+      renderCanvas();
+    }
+
+    // 清除全部涂色
+    function clearColors() {
+      selectedPieces.clear();
+      hideFeedback();
+      renderCanvas();
+    }
+
+    // 渲染当前图形的 SVG
+    function renderCanvas() {
+      const wrapper = document.getElementById("canvasWrapper");
+      const q = currentQ;
+      if (!q || !wrapper) return;
+
+      if (q.type === "circle" || q.type === "clock") {
+        wrapper.innerHTML = renderCircleSVG(q);
+      } else if (q.type === "rect" || q.type === "square") {
+        wrapper.innerHTML = renderRectSVG(q);
+      } else if (q.type === "ribbon") {
+        wrapper.innerHTML = renderRibbonSVG(q);
+      } else if (q.type === "beaker") {
+        wrapper.innerHTML = renderBeakerSVG(q);
+      } else if (q.type === "group") {
+        wrapper.innerHTML = renderGroupSVG(q);
+      }
+    }
+
+    // 1. 圆形（披萨 / 钟面）
+    function renderCircleSVG(q) {
+      const cx = 130, cy = 130, r = 105;
+      let shapes = "";
+
+      if (currentParts === 1) {
+        const isSelected = selectedPieces.has(0);
+        shapes += `<circle cx="${cx}" cy="${cy}" r="${r}"
+          fill="${isSelected ? q.fillColor : q.baseColor}"
+          stroke="${q.strokeColor}" stroke-width="3.5"
+          class="interactive-piece" onclick="togglePiece(0)"/>`;
+      } else {
+        const angleStep = (2 * Math.PI) / currentParts;
+        for (let i = 0; i < currentParts; i++) {
+          const startAngle = i * angleStep - Math.PI / 2;
+          const endAngle = (i + 1) * angleStep - Math.PI / 2;
+          const x1 = cx + r * Math.cos(startAngle);
+          const y1 = cy + r * Math.sin(startAngle);
+          const x2 = cx + r * Math.cos(endAngle);
+          const y2 = cy + r * Math.sin(endAngle);
+          const largeArc = angleStep > Math.PI ? 1 : 0;
+          const isSelected = selectedPieces.has(i);
+
+          const d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+          shapes += `<path d="${d}" fill="${isSelected ? q.fillColor : q.baseColor}"
+            stroke="${q.strokeColor}" stroke-width="2.2"
+            class="interactive-piece" onclick="togglePiece(${i})"/>`;
+        }
+      }
+
+      let clockMarks = "";
+      if (q.type === "clock") {
+        for (let m = 0; m < 12; m++) {
+          const a = (m * Math.PI) / 6 - Math.PI / 2;
+          const mx = cx + (r - 12) * Math.cos(a);
+          const my = cy + (r - 12) * Math.sin(a);
+          clockMarks += `<circle cx="${mx}" cy="${my}" r="2.5" fill="#1e1b4b" pointer-events="none"/>`;
+        }
+        clockMarks += `<text x="${cx}" y="256" text-anchor="middle" font-size="15" font-weight="bold" fill="#312e81">整个钟面表示 ${q.unitLabel}</text>`;
+      }
+
+      return `<svg viewBox="0 0 260 ${q.type === 'clock' ? 268 : 260}" class="w-full max-w-[260px] h-auto drop-shadow-xs">
+        ${shapes}
+        ${clockMarks}
+      </svg>`;
+    }
+
+    // 2. 长方形 / 正方形
+    function renderRectSVG(q) {
+      const isSquare = q.type === "square";
+      const totalW = isSquare ? 210 : 320;
+      const totalH = isSquare ? 210 : 140;
+      const startX = 20, startY = 20;
+      const partW = totalW / currentParts;
+
+      let rects = "";
+      for (let i = 0; i < currentParts; i++) {
+        const isSelected = selectedPieces.has(i);
+        rects += `<rect x="${startX + i * partW}" y="${startY}" width="${partW}" height="${totalH}"
+          fill="${isSelected ? q.fillColor : q.baseColor}"
+          stroke="${q.strokeColor}" stroke-width="2.2"
+          class="interactive-piece" onclick="togglePiece(${i})"/>`;
+      }
+
+      return `<svg viewBox="0 0 ${totalW + 40} ${totalH + 40}" class="w-full max-w-[360px] h-auto drop-shadow-xs">
+        ${rects}
+      </svg>`;
+    }
+
+    // 3. 1米长彩带（计量单位）
+    function renderRibbonSVG(q) {
+      const startX = 30, y = 70, totalW = 360, h = 40;
+      const partW = totalW / currentParts;
+
+      let segs = "";
+      for (let i = 0; i < currentParts; i++) {
+        const isSelected = selectedPieces.has(i);
+        segs += `<rect x="${startX + i * partW}" y="${y}" width="${partW}" height="${h}"
+          fill="${isSelected ? q.fillColor : q.baseColor}"
+          stroke="${q.strokeColor}" stroke-width="2.2"
+          class="interactive-piece" onclick="togglePiece(${i})"/>`;
+      }
+
+      return `<svg viewBox="0 0 420 145" class="w-full max-w-[420px] h-auto drop-shadow-xs">
+        <path d="M 30 55 Q 30 40 45 40 L 195 40 Q 210 40 210 28 Q 210 40 225 40 L 375 40 Q 390 40 390 55"
+          fill="none" stroke="#0f172a" stroke-width="2.2"/>
+        <text x="210" y="22" text-anchor="middle" font-size="16" font-weight="bold" fill="#0f172a">${q.unitLabel}</text>
+        ${segs}
+      </svg>`;
+    }
+
+    // 4. 1升量杯（计量单位，自下而上分层）
+    function renderBeakerSVG(q) {
+      const x = 90, topY = 30, w = 120, h = 190;
+      const partH = h / currentParts;
+      let layers = "";
+
+      for (let i = 0; i < currentParts; i++) {
+        const layerY = topY + h - (i + 1) * partH;
+        const isSelected = selectedPieces.has(i);
+        layers += `<rect x="${x}" y="${layerY}" width="${w}" height="${partH}"
+          fill="${isSelected ? q.fillColor : q.baseColor}"
+          stroke="#93c5fd" stroke-width="1.5"
+          class="interactive-piece" onclick="togglePiece(${i})"/>`;
+      }
+
+      return `<svg viewBox="0 0 300 245" class="w-full max-w-[300px] h-auto drop-shadow-xs">
+        ${layers}
+        <polyline points="${x - 8},${topY} ${x},${topY} ${x},${topY + h} ${x + w},${topY + h} ${x + w},${topY}"
+          fill="none" stroke="${q.strokeColor}" stroke-width="3.5" pointer-events="none"/>
+        <text x="${x + w + 16}" y="${topY + 12}" font-size="15" font-weight="bold" fill="#1e3a8a">← ${q.unitLabel}</text>
+        <text x="${x + w + 16}" y="${topY + h}" font-size="14" fill="#64748b">← 0 升</text>
+      </svg>`;
+    }
+
+    // 5. 多个物体组成的整体（物体位置完全固定不变，按固定矩阵智能切分）
+    function renderGroupSVG(q) {
+      const total = q.totalItems;
+      const cols = q.fixedCols;
+      const rows = q.fixedRows;
+      const isEvenlyDivisible = total % currentParts === 0;
+
+      const cellW = 74, cellH = 74;
+      const padX = 26, padY = 22;
+      const boxW = cols * cellW;
+      const boxH = rows * cellH;
+
+      let groupZones = "";
+      let dividers = "";
+
+      if (currentParts === 1) {
+        const isSelected = selectedPieces.has(0);
+        groupZones += `<rect x="${padX}" y="${padY}" width="${boxW}" height="${boxH}" rx="14"
+          fill="${isSelected ? q.fillColor : '#ffffff'}" fill-opacity="${isSelected ? 0.55 : 0.85}"
+          class="interactive-piece" onclick="togglePiece(0)"/>`;
+      } else if (isEvenlyDivisible) {
+        if (currentParts === total) {
+          // 每份1个：每个物体独立成格，横竖虚线全网格平均切分
+          for (let p = 0; p < total; p++) {
+            const isSelected = selectedPieces.has(p);
+            const r = Math.floor(p / cols);
+            const c = p % cols;
+            groupZones += `<rect x="${padX + c * cellW + 4}" y="${padY + r * cellH + 4}"
+              width="${cellW - 8}" height="${cellH - 8}" rx="12"
+              fill="${isSelected ? q.fillColor : '#ffffff'}"
+              stroke="${isSelected ? '#2563eb' : '#cbd5e1'}" stroke-width="${isSelected ? 2.5 : 1.5}"
+              class="interactive-piece" onclick="togglePiece(${p})"/>`;
+          }
+          for (let c = 1; c < cols; c++) {
+            const lx = padX + c * cellW;
+            dividers += `<line x1="${lx}" y1="${padY}" x2="${lx}" y2="${padY + boxH}"
+              stroke="#475569" stroke-width="2" stroke-dasharray="6,5" pointer-events="none"/>`;
+          }
+          for (let r = 1; r < rows; r++) {
+            const ly = padY + r * cellH;
+            dividers += `<line x1="${padX}" y1="${ly}" x2="${padX + boxW}" y2="${ly}"
+              stroke="#475569" stroke-width="2" stroke-dasharray="6,5" pointer-events="none"/>`;
+          }
+        } else if (cols % currentParts === 0) {
+          // 按列整分：用竖直虚线将固定列平均分成 currentParts 份
+          const colsPerPart = cols / currentParts;
+          for (let p = 0; p < currentParts; p++) {
+            const isSelected = selectedPieces.has(p);
+            const partX = padX + p * colsPerPart * cellW;
+            const partW = colsPerPart * cellW;
+            groupZones += `<rect x="${partX + 4}" y="${padY + 4}"
+              width="${partW - 8}" height="${boxH - 8}" rx="12"
+              fill="${isSelected ? q.fillColor : '#ffffff'}"
+              stroke="${isSelected ? '#2563eb' : '#cbd5e1'}" stroke-width="${isSelected ? 2.5 : 1.5}"
+              class="interactive-piece" onclick="togglePiece(${p})"/>`;
+
+            if (p > 0) {
+              dividers += `<line x1="${partX}" y1="${padY}" x2="${partX}" y2="${padY + boxH}"
+                stroke="#475569" stroke-width="2.2" stroke-dasharray="6,5" pointer-events="none"/>`;
+            }
+          }
+        } else if (rows % currentParts === 0) {
+          // 按行整分：用水平虚线将固定行平均分成 currentParts 份
+          const rowsPerPart = rows / currentParts;
+          for (let p = 0; p < currentParts; p++) {
+            const isSelected = selectedPieces.has(p);
+            const partY = padY + p * rowsPerPart * cellH;
+            const partH = rowsPerPart * cellH;
+            groupZones += `<rect x="${padX + 4}" y="${partY + 4}"
+              width="${boxW - 8}" height="${partH - 8}" rx="12"
+              fill="${isSelected ? q.fillColor : '#ffffff'}"
+              stroke="${isSelected ? '#2563eb' : '#cbd5e1'}" stroke-width="${isSelected ? 2.5 : 1.5}"
+              class="interactive-piece" onclick="togglePiece(${p})"/>`;
+
+            if (p > 0) {
+              dividers += `<line x1="${padX}" y1="${partY}" x2="${padX + boxW}" y2="${partY}"
+                stroke="#475569" stroke-width="2.2" stroke-dasharray="6,5" pointer-events="none"/>`;
+            }
+          }
+        } else {
+          // 组合网格分块（例如 12 颗星星 3行4列 分成 6 份，每份 2 颗）
+          const blockCols = Math.min(cols, 2);
+          const blockRows = (total / currentParts) / blockCols;
+          const gridColsCount = cols / blockCols;
+          for (let p = 0; p < currentParts; p++) {
+            const isSelected = selectedPieces.has(p);
+            const gc = p % gridColsCount;
+            const gr = Math.floor(p / gridColsCount);
+            const partX = padX + gc * blockCols * cellW;
+            const partY = padY + gr * blockRows * cellH;
+            const partW = blockCols * cellW;
+            const partH = blockRows * cellH;
+            groupZones += `<rect x="${partX + 4}" y="${partY + 4}"
+              width="${partW - 8}" height="${partH - 8}" rx="12"
+              fill="${isSelected ? q.fillColor : '#ffffff'}"
+              stroke="${isSelected ? '#2563eb' : '#cbd5e1'}" stroke-width="${isSelected ? 2.5 : 1.5}"
+              class="interactive-piece" onclick="togglePiece(${p})"/>`;
+          }
+          for (let gc = 1; gc < gridColsCount; gc++) {
+            const lx = padX + gc * blockCols * cellW;
+            dividers += `<line x1="${lx}" y1="${padY}" x2="${lx}" y2="${padY + boxH}"
+              stroke="#475569" stroke-width="2.2" stroke-dasharray="6,5" pointer-events="none"/>`;
+          }
+          const gridRowsCount = rows / blockRows;
+          for (let gr = 1; gr < gridRowsCount; gr++) {
+            const ly = padY + gr * blockRows * cellH;
+            dividers += `<line x1="${padX}" y1="${ly}" x2="${padX + boxW}" y2="${ly}"
+              stroke="#475569" stroke-width="2.2" stroke-dasharray="6,5" pointer-events="none"/>`;
+          }
+        }
+      } else {
+        // 无法平均分时，画出红色虚线切分，直观展示无法做到每份数量相同
+        for (let p = 0; p < currentParts; p++) {
+          const sliceW = boxW / currentParts;
+          const isSelected = selectedPieces.has(p);
+          groupZones += `<rect x="${padX + p * sliceW}" y="${padY}" width="${sliceW}" height="${boxH}"
+            fill="${isSelected ? q.fillColor : '#ffffff'}" fill-opacity="0.45"
+            class="interactive-piece" onclick="togglePiece(${p})"/>`;
+          if (p > 0) {
+            dividers += `<line x1="${padX + p * sliceW}" y1="${padY}" x2="${padX + p * sliceW}" y2="${padY + boxH}"
+              stroke="#ef4444" stroke-width="2" stroke-dasharray="4,4" pointer-events="none"/>`;
+          }
+        }
+      }
+
+      // 绘制物体图标（始终固定在原位，绝不移动）
+      let itemsSVG = "";
+      for (let i = 0; i < total; i++) {
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        const cx = padX + c * cellW + cellW / 2;
+        const cy = padY + r * cellH + cellH / 2 + 12;
+        itemsSVG += `<text x="${cx}" y="${cy}" text-anchor="middle" font-size="34" pointer-events="none">${q.itemEmoji}</text>`;
+      }
+
+      const svgMaxW = Math.max(280, boxW + padX * 2);
+      return `<svg viewBox="0 0 ${boxW + padX * 2} ${boxH + padY * 2}" class="w-full max-w-[${svgMaxW}px] h-auto drop-shadow-xs">
+        ${groupZones}
+        <rect x="${padX}" y="${padY}" width="${boxW}" height="${boxH}" rx="14"
+          fill="none" stroke="#475569" stroke-width="2.5" stroke-dasharray="8,6" pointer-events="none"/>
+        ${dividers}
+        ${itemsSVG}
+      </svg>`;
+    }
+
+    // 晃动提示动画
+    function triggerWorkspaceShake() {
+      const ws = document.getElementById("workspace");
+      if (!ws) return;
+      ws.classList.remove("animate-shake");
+      void ws.offsetWidth;
+      ws.classList.add("animate-shake");
+    }
+
+    // 彩带庆祝动画
+    function spawnConfetti() {
+      const layer = document.getElementById("confetti-layer");
+      if (!layer) return;
+      layer.innerHTML = "";
+      const colors = ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
+      for (let i = 0; i < 36; i++) {
+        const p = document.createElement("div");
+        p.className = "confetti-piece";
+        p.style.left = Math.random() * 100 + "%";
+        p.style.top = "-12px";
+        p.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+        p.style.animationDelay = (Math.random() * 0.4) + "s";
+        layer.appendChild(p);
+      }
+    }
+
+    // 显示启发式反馈
+    function showFeedback(type, title, htmlText) {
+      const box = document.getElementById("feedbackBox");
+      if (!box) return;
+      box.className = "mt-5 rounded-2xl p-4 sm:p-5 border-2 text-base leading-relaxed animate-pop";
+      if (type === "success") {
+        box.classList.add("bg-emerald-50", "border-emerald-300", "text-emerald-900");
+      } else if (type === "warn") {
+        box.classList.add("bg-amber-50", "border-amber-300", "text-amber-900");
+      } else {
+        box.classList.add("bg-rose-50", "border-rose-300", "text-rose-900");
+      }
+      box.innerHTML = `
+        <div class="font-black text-lg mb-1">${title}</div>
+        <div>${htmlText}</div>
+      `;
+    }
+
+    function hideFeedback() {
+      const box = document.getElementById("feedbackBox");
+      if (!box) return;
+      box.className = "hidden";
+      box.innerHTML = "";
+    }
+
+    // 校验答案（提供启发式提示，但不直接告知具体操作）
+    function verifyAnswer() {
+      const q = currentQ;
+      if (!q) return;
+      const coloredCount = selectedPieces.size;
+
+      // 0. 尚未点击“确认切分”
+      if (!hasSplitApplied && coloredCount === 0) {
+        triggerWorkspaceShake();
+        showFeedback(
+          "warn",
+          "💡 请先填写平均分份数",
+          "在下方输入框中填写你要平均分成的份数并点击“确认切分”，然后再点击图形涂色哦！"
+        );
+        document.getElementById("partsInput").focus();
+        return;
+      }
+
+      // 1. 未涂色提交
+      if (coloredCount === 0) {
+        triggerWorkspaceShake();
+        showFeedback(
+          "warn",
+          "💡 还没有涂色哦！",
+          "图形已经切分好啦，请直接点击图形中的部分涂上颜色再提交检查。"
+        );
+        return;
+      }
+
+      // 2. 多个物体组成的整体若当前份数无法整除
+      if (q.type === "group" && q.totalItems % currentParts !== 0) {
+        triggerWorkspaceShake();
+        showFeedback(
+          "error",
+          "❌ 这样分好像不太公平哦",
+          "分数建立在<strong>“平均分”</strong>的基础上。看一看这些物体，现在输入的份数能让每一份的数量都一样多吗？请重新填写分成的份数。"
+        );
+        return;
+      }
+
+      // 3. 判断是否为等值分数（交叉相乘）
+      const isEquivalentFraction = (coloredCount * q.targetDen === q.targetNum * currentParts);
+
+      if (currentParts === q.targetDen && coloredCount === q.targetNum) {
+        if (!alreadySolvedCurrent) {
+          solvedCount++;
+          alreadySolvedCurrent = true;
+          document.getElementById("solvedCount").textContent = solvedCount;
+        }
+        spawnConfetti();
+        showFeedback(
+          "success",
+          "🎉 太棒了，完全正确！",
+          `你成功地将 <strong>${q.name}</strong> 进行了平均分并涂出了正确的部分，准确表示出了目标分数！点击右上角“换一道随机题”继续挑战吧！`
+        );
+      } else if (isEquivalentFraction) {
+        if (!alreadySolvedCurrent) {
+          solvedCount++;
+          alreadySolvedCurrent = true;
+          document.getElementById("solvedCount").textContent = solvedCount;
+        }
+        spawnConfetti();
+        showFeedback(
+          "success",
+          "🌟 很有创意，涂色部分的大小完全正确！",
+          "你涂出的部分和目标分数表示的部分一样大！<br/>💭 <strong>小思考：</strong>如果直接观察目标分数的分母，还可以把它更简洁地平均分成几份呢？"
+        );
+      } else if (currentParts !== q.targetDen) {
+        // 4. 平均分份数（分母）不对：只引导观察分母含义，绝不直接告诉份数
+        triggerWorkspaceShake();
+        showFeedback(
+          "error",
+          "❌ 再想一想平均分成的份数",
+          "观察一下目标分数的<strong>分母</strong>，它提示我们要把整个对象<strong>平均分成几份</strong>。目前你填写切分的份数还不太合适，试着重新填写并切分吧！"
+        );
+      } else {
+        // 5. 份数对了，但涂色份数（分子）不对
+        triggerWorkspaceShake();
+        showFeedback(
+          "error",
+          "❌ 平均分的份数很准确，但涂色数量不对哦",
+          "你已经正确地把整体平均分好了！再对比一下目标分数的<strong>分子</strong>，检查一下目前涂色的部分是多了还是少了。"
+        );
+      }
+    }
+
+    // 支持在份数输入框中按回车键直接确认切分
+    document.addEventListener("DOMContentLoaded", () => {
+      const partsInput = document.getElementById("partsInput");
+      if (partsInput) {
+        partsInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            applyCustomParts();
+          }
+        });
+      }
+    });
+
+    // 页面加载后立即生成第一道随机题
+    window.onload = generateNewQuestion;
+  </script>
+</body>
+</html>
